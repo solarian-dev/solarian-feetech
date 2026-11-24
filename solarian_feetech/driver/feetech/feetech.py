@@ -97,6 +97,26 @@ def patch_setPacketTimeout(self, packet_length):  # noqa: N802
     self.packet_timeout = (self.tx_time_per_byte * packet_length) + (self.tx_time_per_byte * 3.0) + 50
 
 
+#: Longest one serial read waits for its bytes. Under every packet timeout, so
+#: those still decide when a reply is missing.
+_READ_TIMEOUT_S = 0.01
+
+
+def patch_setupPort(self, cflag_baud):  # noqa: N802
+    """Open the port with reads that wait for the reply instead of spinning.
+
+    scservo_sdk opens it with ``timeout=0``, so ``rxPacket`` calls ``read`` in
+    a loop that returns empty until the servo answers: a busy wait that kept a
+    Pi 5 core 40% busy on one bus. A blocking read sleeps in ``select`` and
+    returns as soon as the bytes it asked for arrive.
+    """
+    import scservo_sdk as scs
+
+    result = scs.PortHandler.setupPort(self, cflag_baud)
+    self.ser.timeout = _READ_TIMEOUT_S
+    return result
+
+
 def patch_clearPort(self):  # noqa: N802
     """Drain RX. scservo_sdk's clearPort calls ser.flush(), which only waits for TX.
 
@@ -150,6 +170,7 @@ class FeetechMotorsBus(MotorsBus):
             self.port_handler, scs.PortHandler
         )
         self.port_handler.clearPort = patch_clearPort.__get__(self.port_handler, scs.PortHandler)
+        self.port_handler.setupPort = patch_setupPort.__get__(self.port_handler, scs.PortHandler)
         self.packet_handler = scs.PacketHandler(protocol_version)
         self.sync_reader = scs.GroupSyncRead(self.port_handler, self.packet_handler, 0, 0)
         self.sync_writer = scs.GroupSyncWrite(self.port_handler, self.packet_handler, 0, 0)

@@ -29,6 +29,7 @@ class FeetechServo(Servo):
     
     bus_class = FeetechBus
     default_mode = "range_m100_100"
+    units = {"pos": "normalized", "speed": "rad/s"}
 
     pos = PosData()
     speed = SpeedData()

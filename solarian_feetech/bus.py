@@ -5,6 +5,7 @@ Bus implementation for communicating with Feetech servos.
 """
 
 import logging
+import math
 from typing import Dict, Any
 
 import serial.tools.list_ports
@@ -154,6 +155,11 @@ class FeetechBus(ActuatorBus):
     #: Max motors per grouped sync read (see :data:`SYNC_READ_MAX_GROUP`).
     _SYNC_READ_MAX_GROUP = SYNC_READ_MAX_GROUP
 
+    # Position-loop gains, factory 32/32. LeRobot runs SO-100 arms at P 16
+    # because 32 shakes under load. Both registers are EEPROM: each candidate
+    # is one write per servo, far inside its rated write cycles.
+    tuning_grid = (("P_Coefficient", (32, 24, 16, 12)), ("D_Coefficient", (32, 16)))
+
     def __init__(self, port: str, components: Dict[str, Component], calibration: Dict[str, MotorCalibration]):
         super().__init__(port, components, calibration)
 
@@ -193,6 +199,8 @@ class FeetechBus(ActuatorBus):
         )
         if normalize and data_type is PosData:
             return self._normalize({name: float(val) for name, val in raw.items()})
+        if normalize and data_type is SpeedData:
+            return {name: float(val) * self._rad_per_count(name) for name, val in raw.items()}
         return raw
 
     def write(self, values: Dict[str, Data], normalize: bool = True):
@@ -205,6 +213,11 @@ class FeetechBus(ActuatorBus):
                 class_values = {
                     name: int(round(val))
                     for name, val in self._unnormalize(class_values).items()
+                }
+            elif normalize and class_type is SpeedData:
+                class_values = {
+                    name: int(round(val / self._rad_per_count(name)))
+                    for name, val in class_values.items()
                 }
             else:
                 class_values = {name: int(val) for name, val in class_values.items()}
@@ -221,6 +234,10 @@ class FeetechBus(ActuatorBus):
             return int(self.bus.model_resolution_table[model])
         except Exception:
             return None
+
+    def _rad_per_count(self, name: str) -> float:
+        """Normalized speed is rad/s; the registers count encoder steps per second."""
+        return 2.0 * math.pi / (self.counts_per_revolution(name) or 4096)
 
     def center_offset_in_hardware(self, name: str) -> bool:
         del name
